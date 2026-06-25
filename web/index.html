@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Выгрузка закупок ЕИС</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="app-shell">
+      <section class="workspace">
+        <header class="topbar">
+          <div>
+            <h1>Выгрузка закупок ЕИС</h1>
+            <p>Поиск по 44-ФЗ и 223-ФЗ, Excel-таблица и папки со всеми найденными документами.</p>
+          </div>
+          <button id="refreshButton" class="ghost-button" type="button">Обновить</button>
+        </header>
+
+        <form id="jobForm" class="tool-panel">
+          <div class="form-grid">
+            <label>
+              <span>Ключевые слова</span>
+              <input name="keywords" type="search" placeholder="мебель, оборудование, ремонт" />
+            </label>
+            <label>
+              <span>Заказчик</span>
+              <input name="customer" type="search" placeholder="название или часть названия" />
+            </label>
+            <label>
+              <span>Исполнитель / победитель</span>
+              <input name="supplier" type="search" placeholder="только для завершенных закупок" />
+            </label>
+            <label>
+              <span>Максимум закупок</span>
+              <input name="max_results" type="number" min="1" max="200" value="30" />
+            </label>
+            <label class="wide-field">
+              <span>Папка вывода</span>
+              <input name="output_dir" type="text" placeholder="пусто = рядом с программой; например results" />
+            </label>
+          </div>
+
+          <div class="options-row">
+            <fieldset>
+              <legend>Закон</legend>
+              <label class="check"><input name="include_fz44" type="checkbox" checked /> 44-ФЗ</label>
+              <label class="check"><input name="include_fz223" type="checkbox" checked /> 223-ФЗ</label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Этап закупки</legend>
+              <label class="check"><input name="stage" value="af" type="checkbox" checked /> Подача заявок</label>
+              <label class="check"><input name="stage" value="pc" type="checkbox" checked /> Завершена</label>
+              <label class="check"><input name="stage" value="ca" type="checkbox" /> Работа комиссии</label>
+              <label class="check"><input name="stage" value="pa" type="checkbox" /> Отменена</label>
+            </fieldset>
+
+            <fieldset>
+              <legend>Повторы</legend>
+              <label class="check"><input name="skip_seen" type="checkbox" checked /> Пропускать уже выгруженные</label>
+            </fieldset>
+          </div>
+
+          <div class="actions">
+            <button class="primary-button" type="submit">Запустить выгрузку</button>
+            <span id="formStatus" role="status"></span>
+          </div>
+        </form>
+
+        <section class="jobs-section">
+          <div class="section-heading">
+            <h2>Задачи</h2>
+            <span id="jobsCount">0</span>
+          </div>
+          <div id="jobs" class="jobs-list" aria-live="polite"></div>
+        </section>
+      </section>
+    </main>
+    <script src="/app.js"></script>
+  </body>
+</html>

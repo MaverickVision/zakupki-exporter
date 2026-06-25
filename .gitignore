@@ -1,0 +1,42 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Local runtime and portable builds
+runtime/
+dist/
+
+# Exported procurement data and local history
+exports/
+state/
+analysis_results/
+results/
+
+# Download/temp artifacts
+*.download-*.part
+*.part
+*.tmp
+*.log
+*.err
+*.out
+smoke-*.out.log
+smoke-*.err.log
+root-start-smoke.*.log
+
+# OS/editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+.agents/
+.codex/
+
+# Local environment files
+.env
+.env.*
+!.env.example
