@@ -7,7 +7,7 @@ from pathlib import Path
 from app.zakupki.exporter import write_metadata, write_xlsx
 from app.zakupki.html_utils import sanitize_filename
 from app.zakupki.models import DocumentLink, PurchaseEntry
-from app.zakupki.parser import parse_document_links, parse_search_results
+from app.zakupki.parser import parse_document_links, parse_search_results, parse_supplier_details
 
 
 class ParserTests(unittest.TestCase):
@@ -100,6 +100,42 @@ class ParserTests(unittest.TestCase):
             write_metadata(Path(temp_dir), entry)
 
             self.assertIn("file.docx", (Path(temp_dir) / "metadata.json").read_text(encoding="utf-8"))
+
+    def test_parse_search_block_detects_44fz_even_if_body_mentions_223fz(self) -> None:
+        html = """
+        <div class="search-registry-entry-block">
+          <div class="registry-entry__header-mid__number">
+            <a href="/epz/order/notice/ea20/view/common-info.html?regNumber=0140300040822000207">№ 0140300040822000207</a>
+          </div>
+          <div class="registry-entry__body-title">Объект закупки</div>
+          <div class="registry-entry__body-value">Работы (упоминание 223-ФЗ в тексте)</div>
+        </div>
+        """
+        entry = parse_search_results(html)[0]
+        self.assertEqual(entry.law, "44-ФЗ")
+
+    def test_parse_supplier_details_filters_noise_and_extracts_real_money(self) -> None:
+        noisy_html = """
+        <div>Победитель</div>
+        <div>Объект закупки</div>
+        <div>Предложения участников</div>
+        <div>122333209</div>
+        <div>1</div>
+        """
+        parsed_noisy = parse_supplier_details(noisy_html)
+        self.assertEqual(parsed_noisy["supplier"], "")
+        self.assertEqual(parsed_noisy["final_price"], "")
+
+        real_html = """
+        <div>Победитель</div>
+        <div>ООО «СветофорСтрой»</div>
+        <div>Предложения участников</div>
+        <div>121991106</div>
+        <div>15 421 235,89 ₽</div>
+        """
+        parsed_real = parse_supplier_details(real_html)
+        self.assertEqual(parsed_real["supplier"], "ООО «СветофорСтрой»")
+        self.assertEqual(parsed_real["final_price"], "15 421 235,89")
 
 
 if __name__ == "__main__":

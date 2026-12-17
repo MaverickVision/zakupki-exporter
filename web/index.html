@@ -11,17 +11,27 @@
       <section class="workspace">
         <header class="topbar">
           <div>
-            <h1>Выгрузка закупок ЕИС</h1>
+            <div class="topbar-title-row">
+              <h1>Выгрузка закупок ЕИС</h1>
+              <span id="liveActivityBadge" class="live-badge" hidden>
+                <span class="pulse-dot" aria-hidden="true"></span>
+                <span id="liveActivityText">Идёт выгрузка…</span>
+              </span>
+            </div>
             <p>Поиск по 44-ФЗ и 223-ФЗ, Excel-таблица и папки со всеми найденными документами.</p>
           </div>
-          <button id="refreshButton" class="ghost-button" type="button">Обновить</button>
+          <div class="topbar-actions">
+            <button id="helpButton" class="ghost-button" type="button">Справка</button>
+            <button id="refreshButton" class="ghost-button" type="button">Обновить</button>
+          </div>
         </header>
 
         <form id="jobForm" class="tool-panel">
           <div class="form-grid">
-            <label>
-              <span>Ключевые слова</span>
-              <input name="keywords" type="search" placeholder="мебель, оборудование, ремонт" />
+            <label class="keywords-field">
+              <span>Ключевые слова и фразы</span>
+              <textarea name="keywords" rows="5" aria-describedby="keywordsHint" placeholder="расчет режимов работы светофорных объектов&#10;корректировка режимов работы светофорных объектов"></textarea>
+              <small id="keywordsHint">Один запрос на строку. Можно разделять запятой или точкой с запятой. Пробелы — слова внутри одного запроса. Результаты всех запросов объединяются без дублей.</small>
             </label>
             <label>
               <span>Заказчик</span>
@@ -35,9 +45,17 @@
               <span>Максимум закупок</span>
               <input name="max_results" type="number" min="1" max="200" value="30" />
             </label>
-            <label class="wide-field">
+            <label>
+              <span>Повторов при сбое</span>
+              <input name="retries" type="number" min="1" max="10" value="4" title="Сколько попыток делать при обрывах сети и HTTP 429/5xx" />
+            </label>
+            <label class="folder-field">
               <span>Папка вывода</span>
-              <input name="output_dir" type="text" placeholder="пусто = рядом с программой; например results" />
+              <div class="folder-input-row">
+                <input name="output_dir" type="text" placeholder="По умолчанию: exports рядом с программой" />
+                <button id="pickFolder" type="button" class="ghost-button">Выбрать папку…</button>
+              </div>
+              <small id="outputPreview"></small>
             </label>
           </div>
 
@@ -62,6 +80,18 @@
             </fieldset>
           </div>
 
+          <p id="searchProgress" role="status"></p>
+          <div class="mode-row">
+            <label class="mode-field">
+              <span>Режим поиска</span>
+              <select name="search_mode">
+                <option value="continue">Продолжить обход</option>
+                <option value="restart">Начать с начала</option>
+                <option value="retry_errors">Повторить ошибки</option>
+              </select>
+            </label>
+            <p class="hint">Выдача ЕИС меняется. Чтобы проверить свежие закупки, начните обход с начала.</p>
+          </div>
           <div class="actions">
             <button class="primary-button" type="submit">Запустить выгрузку</button>
             <span id="formStatus" role="status"></span>
@@ -77,6 +107,111 @@
         </section>
       </section>
     </main>
+
+    <dialog id="folderDialog" closedby="any" aria-labelledby="folderTitle">
+      <h1 id="folderTitle" class="dialog-title">Выбор папки для выгрузок</h1>
+      <div class="folder-navigation">
+        <button id="folderUp" type="button" class="ghost-button">На уровень выше</button>
+        <label>Диск <select id="folderDrive"><option value="">Выберите диск</option></select></label>
+      </div>
+      <form id="folderPathForm" class="folder-navigation">
+        <label for="folderPath">Текущая папка</label>
+        <input id="folderPath" type="text" />
+        <button type="submit" class="ghost-button">Перейти</button>
+      </form>
+      <p id="folderError" role="status"></p>
+      <div id="folderList" aria-label="Подпапки"></div>
+      <div class="actions">
+        <button id="folderChoose" class="primary-button" type="button">Выбрать эту папку</button>
+        <button id="folderCancel" class="ghost-button" type="button">Отмена</button>
+      </div>
+    </dialog>
+
+    <dialog id="helpDialog" closedby="any" aria-labelledby="helpTitle">
+      <div class="help-header">
+        <div>
+          <h1 id="helpTitle" class="dialog-title">Справка: выгрузка закупок ЕИС</h1>
+          <p class="help-subtitle">Короткая инструкция, что заполнять, куда нажимать и как работает программа.</p>
+        </div>
+        <button id="helpClose" type="button" class="ghost-button" aria-label="Закрыть справку">Закрыть</button>
+      </div>
+
+      <nav class="help-nav" aria-label="Разделы справки">
+        <a href="#help-start">Быстрый старт</a>
+        <a href="#help-fields">Поля формы</a>
+        <a href="#help-modes">Режимы поиска</a>
+        <a href="#help-edge">Edge и повторы</a>
+        <a href="#help-results">Результаты и статусы</a>
+      </nav>
+
+      <div class="help-body">
+        <section id="help-start" class="help-section">
+          <h2>1. Быстрый старт</h2>
+          <ol class="help-steps">
+            <li><strong>Введите ключевые фразы</strong> — по одной на строку (можно и через запятую или точку с запятой). Каждая фраза ищется отдельно, а дубликаты закупок автоматически отсеиваются.</li>
+            <li><strong>Отметьте законы и этапы</strong> (обычно <code>44-ФЗ</code>, <code>223-ФЗ</code>, «Подача заявок» и «Завершена») и задайте <strong>Максимум закупок</strong> на один запуск.</li>
+            <li><strong>Нажмите «Запустить выгрузку»</strong>. Внизу появится карточка задачи с живым прогрессом, текущим действием и таймером. Когда порция готова — нажмите <strong>«Открыть папку»</strong>.</li>
+          </ol>
+        </section>
+
+        <section id="help-fields" class="help-section">
+          <h2>2. Что означают поля и настройки</h2>
+          <dl class="help-dl">
+            <dt>Ключевые слова и фразы</dt>
+            <dd>Пробелы внутри строки считаются одним поисковым запросом на ЕИС. Новая строка, запятая или точка с запятой создают отдельный запрос — программа проходит их по очереди.</dd>
+            <dt>Заказчик / Исполнитель</dt>
+            <dd>Дополнительный фильтр по вхождению подстроки: проверяется после открытия карточки закупки. Исполнитель есть только у завершённых закупок с опубликованным результатом.</dd>
+            <dt>Максимум закупок</dt>
+            <dd>Сколько новых закупок выгрузить за один запуск (от 1 до 200). Пропущенные дубли не съедают этот лимит. После достижения лимита можно нажать «Продолжить» для следующей порции.</dd>
+            <dt>Повторов при сбое</dt>
+            <dd>Сколько раз программа автоматически повторит запрос или скачивание файла при временном обрыве связи (<code>ECONNRESET</code>, таймаут) или ответе ЕИС <code>HTTP 429 / 5xx</code> (от 1 до 10, по умолчанию 4). Изменение числа повторов не сбрасывает прогресс и не меняет папку темы.</dd>
+            <dt>Папка вывода</dt>
+            <dd>Базовая папка, внутри которой для каждого набора фильтров создаётся своя постоянная <strong>папка темы</strong>. Повторные запуски дополняют ту же папку и обновляют общий Excel-файл.</dd>
+            <dt>Пропускать уже выгруженные</dt>
+            <dd>Если галочка включена, уже успешно скачанные ранее закупки пропускаются без повторного скачивания документов.</dd>
+          </dl>
+        </section>
+
+        <section id="help-modes" class="help-section">
+          <h2>3. Режимы поиска</h2>
+          <ul class="help-list">
+            <li><strong>Продолжить обход</strong> — основной режим. Продолжает с сохранённого запроса и страницы, добирая оставшиеся закупки.</li>
+            <li><strong>Начать с начала</strong> — сбрасывает позицию на 1-й запрос и 1-ю страницу, чтобы найти свежие закупки. Уже выгруженные закупки сохраняются и пропускаются при включённой галочке.</li>
+            <li><strong>Повторить ошибки</strong> — повторно скачивает только те закупки, по которым ранее были ошибки карточек или файлов, не сдвигая основной обход.</li>
+          </ul>
+        </section>
+
+        <section id="help-edge" class="help-section">
+          <h2>4. Окно Microsoft Edge и сетевые сбои</h2>
+          <ul class="help-list">
+            <li><strong>Почему открывается Edge:</strong> если ЕИС включает защиту «Я не робот», программа автоматически переключается на видимое окно Edge с профилем в <code>state/browser-profile</code>.</li>
+            <li><strong>Что делать при проверке:</strong> просто пройдите проверку в открывшемся окне Edge — программа сама заметит, что выдача загрузилась, и продолжит работу. Не закрывайте это окно во время выгрузки.</li>
+            <li><strong>Временные обрывы сети:</strong> если ЕИС оборвёт соединение при скачивании файла, программа сама подождёт и повторит попытку заданное число раз без закрытия браузера.</li>
+          </ul>
+        </section>
+
+        <section id="help-results" class="help-section">
+          <h2>5. Где лежат результаты и как читать статусы</h2>
+          <ul class="help-list">
+            <li><code>result.xlsx</code> и <code>result.json</code> — общая сводная таблица всех выгруженных закупок по теме.</li>
+            <li><code>&lt;номер&gt; - &lt;название&gt;/documents/</code> — все найденные документы по конкретной закупке и её <code>metadata.json</code>.</li>
+            <li><code>state/</code> — настройки формы (<code>settings.json</code>), история выгруженных номеров и контрольные точки обхода (<code>search-*.json</code>).</li>
+          </ul>
+          <div class="help-statuses">
+            <span class="status running">выполняется</span> — идёт активный сбор или скачивание файлов.<br />
+            <span class="status waiting_retry">ожидание повторной попытки</span> — пауза перед автоповтором или ожидание проверки в Edge.<br />
+            <span class="status paused">приостановлено</span> — выгрузка остановилась с сохранением позиции; можно нажать «Продолжить».<br />
+            <span class="status done">готово</span> — порция выгружена или все доступные закупки закончились.<br />
+            <span class="status done_with_errors">завершено с ошибками</span> — часть документов/карточек не скачалась; их можно добрать режимом «Повторить ошибки».
+          </div>
+        </section>
+      </div>
+
+      <form method="dialog" class="help-footer">
+        <button class="primary-button" value="close" autofocus>Понятно</button>
+      </form>
+    </dialog>
+
     <script src="/app.js"></script>
   </body>
 </html>

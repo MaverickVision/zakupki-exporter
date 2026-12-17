@@ -17,7 +17,7 @@ from .models import DocumentLink, PurchaseEntry
 
 
 def parse_search_results(markup: str, base_url: str = BASE_URL) -> list[PurchaseEntry]:
-    blocks = re.split(r'<div\s+class="search-registry-entry-block[^"]*"', markup or "")
+    blocks = re.split(r'<div\b[^>]*\bclass=[\"\'][^\"\']*\bsearch-registry-entry-block\b[^\"\']*[\"\'][^>]*>', markup or "")
     entries: list[PurchaseEntry] = []
     for block in blocks[1:]:
         entry = parse_search_block(block, base_url)
@@ -36,7 +36,7 @@ def parse_search_block(block: str, base_url: str = BASE_URL) -> PurchaseEntry:
     if not number:
         number = _first_match(" ".join(hrefs), r"(?:regNumber|purchaseNoticeNumber)=([0-9]{10,})")
 
-    law = "223-ФЗ" if "223-ФЗ" in text[:1200] else "44-ФЗ" if "44-ФЗ" in text[:1200] else ""
+    law = _detect_law(block, hrefs, text)
     common_url = next((href for href in hrefs if "common-info.html" in href), "")
     docs_url = next((href for href in hrefs if "documents.html" in href), "")
     if not common_url:
@@ -109,6 +109,42 @@ def parse_common_details(markup: str) -> dict[str, str]:
     }
 
 
+_SUPPLIER_NOISE = {
+    "заказчикам",
+    "поставщикам",
+    "личный кабинет участника закупок",
+    "объект закупки",
+    "информация о закупке",
+    "результаты определения поставщика",
+    "результаты определения поставщика (подрядчика, исполнителя)",
+    "общая информация",
+    "документы",
+    "вложения",
+    "номер заявки",
+    "статус заявки",
+    "предложения участников",
+    "размещение выполнено",
+    "результаты рассмотрения заявок",
+}
+
+
+def _detect_law(block: str, hrefs: list[str], text: str) -> str:
+    header = _first_match_raw(
+        block,
+        r'<div[^>]*class="[^"]*registry-entry__header-top__title[^"]*"[^>]*>(.*?)</div>',
+    )
+    header_text = clean_text(re.sub(r"<[^>]+>", " ", header))
+    if "223-ФЗ" in header_text:
+        return "223-ФЗ"
+    if "44-ФЗ" in header_text:
+        return "44-ФЗ"
+    if any("/notice223/" in href for href in hrefs):
+        return "223-ФЗ"
+    if any(re.search(r"/epz/order/notice/(?:ea|zk|ok|ep|po|in)\d*/", href, re.I) for href in hrefs):
+        return "44-ФЗ"
+    return "223-ФЗ" if "223-ФЗ" in text[:1200] else "44-ФЗ" if "44-ФЗ" in text[:1200] else ""
+
+
 def parse_supplier_details(markup: str) -> dict[str, str]:
     tokens = visible_tokens(markup)
     text = visible_text(markup)
@@ -122,11 +158,20 @@ def parse_supplier_details(markup: str) -> dict[str, str]:
         ],
         max_scan=20,
     )
+    supplier_low = supplier.casefold()
+    if supplier_low in _SUPPLIER_NOISE or supplier_low.startswith(("объект закупки", "информация о ", "номер заявки")):
+        supplier = ""
+    money = r"([0-9]{1,3}(?:[ \t\u00a0][0-9]{3})*[.,][0-9]{2}|[0-9]+[.,][0-9]{2})"
     final_price = _first_match(
         text,
-        r"(?:Предложения участников|Цена контракта|Итоговая цена)[^\n]*\n([0-9][0-9\s.,]+)",
+        r"(?:Цена контракта|Итоговая цена|Ценовое предложение|Предложение о цене)[^\n]{0,80}\n[ \t\u00a0]*"
+        + money,
     )
-    supplier = "" if supplier.lower() in {"заказчикам", "поставщикам", "личный кабинет участника закупок"} else supplier
+    if not final_price:
+        final_price = _first_match(
+            text,
+            r"Предложения участников(?:.{0,250}?)" + money + r"(?:[ \t\u00a0]*(?:₽|руб\.?))?",
+        )
     return {"supplier": supplier, "final_price": clean_text(final_price)}
 
 
@@ -233,3 +278,20 @@ def _first_match(text: str, pattern: str) -> str:
 def _first_match_raw(text: str, pattern: str) -> str:
     match = re.search(pattern, text or "", re.I | re.S)
     return match.group(1) if match else ""
+
+
+def search_page_kind(markup: str) -> str:
+    text = visible_text(markup).casefold()
+    if any(marker in text for marker in ("проверяем, что вы не робот", "подтвердите, что вы не робот",
+                                         "проверка браузера", "доступ ограничен", "access denied")):
+        return "blocked"
+    if any(marker in text for marker in ("по вашему запросу ничего не найдено",
+                                         "поиск не дал результатов", "ничего не найдено",
+                                         "по вашему запросу не найдено")):
+        return "empty"
+    if not re.search(r'\bsearch-registry-entry-block\b', markup or "") and (
+        re.search(r'\bsearch-registry-entrys-block\b', markup or "")
+        or (re.search(r'\bsearch-results__total\b', markup or "") and "результаты поиска" in text)
+    ):
+        return "empty"
+    return "unknown"

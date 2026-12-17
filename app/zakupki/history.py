@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Iterable, Any
 
-from .models import SearchFilters
+from .models import SearchFilters, keyword_queries
 
 
 _HISTORY_LOCK = threading.Lock()
@@ -17,7 +17,7 @@ PURCHASE_NUMBER_FIELD = "Номер закупки"
 
 def search_fingerprint(filters: SearchFilters) -> dict[str, object]:
     return {
-        "keywords": _normalize(filters.keywords),
+        "keywords": "\n".join(_normalize(query) for query in keyword_queries(filters.keywords)),
         "customer": _normalize(filters.customer),
         "supplier": _normalize(filters.supplier),
         "include_fz44": bool(filters.include_fz44),

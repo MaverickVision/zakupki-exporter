@@ -7,8 +7,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from .html_utils import MAX_SAFE_WINDOWS_PATH, dedupe_path, sanitize_filename
-from .models import ExportResult, PurchaseEntry
+from .html_utils import MAX_SAFE_WINDOWS_PATH, sanitize_filename
+from .models import ExportResult, PurchaseEntry, SearchFilters
+from .history import search_fingerprint, search_history_key
 
 
 HEADERS = [
@@ -29,10 +30,53 @@ HEADERS = [
 ]
 
 
-def create_export_dir(base_dir: Path) -> Path:
-    export_dir = base_dir / "exports" / datetime.now().strftime("%Y%m%d-%H%M%S")
+def topic_directory(base_dir: Path, filters: SearchFilters) -> Path:
+    """Resolve a stable topic folder without creating it (also used by preview)."""
+    stored = base_dir / "filters.json"
+    if stored.is_file():
+        data = json.loads(stored.read_text(encoding="utf-8"))
+        if search_history_key(SearchFilters.from_dict(data)) == search_history_key(filters):
+            return base_dir
+    fingerprint = search_fingerprint(filters)
+    label = fingerprint["keywords"] or fingerprint["customer"] or fingerprint["supplier"] or "все закупки"
+    name = sanitize_filename(label, fallback="закупки", max_length=40)
+    return base_dir / (name + "-" + search_history_key(filters)[:12])
+
+
+def create_export_dir(base_dir: Path, filters: SearchFilters | None = None) -> Path:
+    filters = filters or SearchFilters()
+    export_dir = topic_directory(base_dir, filters)
     export_dir.mkdir(parents=True, exist_ok=True)
+    # Bring older matching reports into the topic index once. Documents remain
+    # at their original paths: never move or delete existing user exports.
+    if not (export_dir / "result.json").exists():
+        rows = {}
+        for source in sorted(base_dir.glob("*/filters.json")):
+            if source.parent == export_dir:
+                continue
+            try:
+                old_filters = SearchFilters.from_dict(json.loads(source.read_text(encoding="utf-8")))
+                if search_history_key(old_filters) != search_history_key(filters):
+                    continue
+                for row in _read_rows(source.parent / "result.json"):
+                    number = str(row.get("Номер закупки", ""))
+                    if number and (number not in rows or not row.get("Ошибки")):
+                        rows[number] = row
+            except (OSError, ValueError, TypeError):
+                continue
+        if rows:
+            from .state import atomic_json
+            atomic_json(export_dir / "result.json", list(rows.values()))
     return export_dir
+
+
+def _read_rows(path: Path) -> list[dict]:
+    if not path.exists():
+        return []
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+        raise ValueError("Некорректный существующий отчёт; файл оставлен без изменений")
+    return rows
 
 
 def purchase_folder(export_dir: Path, entry: PurchaseEntry) -> Path:
@@ -42,7 +86,11 @@ def purchase_folder(export_dir: Path, entry: PurchaseEntry) -> Path:
         fallback=entry.number or "purchase",
         max_length=max(48, min(84, folder_budget)),
     )
-    folder = dedupe_path(export_dir / folder_name)
+    # A repeated purchase (including a changed title) uses its existing folder.
+    prefix = sanitize_filename(entry.number, fallback="purchase") + " - "
+    existing = sorted(child for child in export_dir.iterdir()
+                      if entry.number and child.is_dir() and child.name.startswith(prefix))
+    folder = existing[0] if existing else export_dir / folder_name
     (folder / "documents").mkdir(parents=True, exist_ok=True)
     entry.documents_folder = str(folder)
     return folder
@@ -61,13 +109,27 @@ def write_metadata(folder: Path, entry: PurchaseEntry) -> None:
 
 def write_export(export_dir: Path, entries: list[PurchaseEntry]) -> ExportResult:
     workbook_path = export_dir / "result.xlsx"
-    rows = [entry.to_row() for entry in entries]
-    write_xlsx(workbook_path, rows)
+    previous = _read_rows(export_dir / "result.json")
+    by_number = {str(row.get("Номер закупки", "")): row for row in previous}
+    for entry in entries:
+        row = entry.to_row()
+        key = entry.number
+        old = by_number.get(key, {})
+        # If refreshing fails before the folder is reached, keep the usable
+        # existing document link and known fields, while recording the new error.
+        if entry.errors:
+            row = {field: value if value not in ("", None) else old.get(field, value)
+                   for field, value in row.items()}
+            if not entry.documents_folder:
+                row["Документов скачано"] = old.get("Документов скачано", 0)
+        by_number[key] = row
+    rows = list(by_number.values())
+    temp_workbook = export_dir / "result.tmp.xlsx"
+    write_xlsx(temp_workbook, rows)
+    temp_workbook.replace(workbook_path)
     summary_path = export_dir / "result.json"
-    summary_path.write_text(
-        json.dumps(rows, ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
+    from .state import atomic_json
+    atomic_json(summary_path, rows)
     return ExportResult(export_dir=export_dir, workbook_path=workbook_path, entries=entries)
 
 

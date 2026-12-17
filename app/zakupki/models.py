@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+import re
 
 
 def _bool_from_input(value: Any, default: bool) -> bool:
@@ -28,13 +29,20 @@ class SearchFilters:
     include_fz223: bool = True
     stages: list[str] = field(default_factory=lambda: ["af", "pc"])
     max_results: int = 30
+    retries: int = 4
     output_dir: str = ""
     skip_seen: bool = True
+    search_mode: str = "continue"
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SearchFilters":
+        if data.get("search_mode", "continue") not in {"continue", "restart", "retry_errors"}:
+            raise ValueError("Неизвестный режим поиска")
         max_results = int(data.get("max_results") or 30)
         max_results = max(1, min(max_results, 200))
+        raw_retries = data.get("retries")
+        retries = 4 if raw_retries in (None, "") else int(raw_retries)
+        retries = max(1, min(retries, 10))
         stages = data.get("stages") or ["af", "pc"]
         if isinstance(stages, str):
             stages = [stages]
@@ -46,8 +54,10 @@ class SearchFilters:
             include_fz223=_bool_from_input(data.get("include_fz223"), True),
             stages=[str(stage) for stage in stages if str(stage) in {"af", "ca", "pc", "pa"}],
             max_results=max_results,
+            retries=retries,
             output_dir=str(data.get("output_dir") or "").strip(),
             skip_seen=_bool_from_input(data.get("skip_seen"), True),
+            search_mode=data.get("search_mode", "continue"),
         )
 
 
@@ -103,3 +113,14 @@ class ExportResult:
     export_dir: Path
     workbook_path: Path
     entries: list[PurchaseEntry]
+
+
+def keyword_queries(value: str) -> list[str]:
+    """Spaces stay inside a query; separators create independent searches."""
+    result, seen = [], set()
+    for part in re.split(r"[,;\n\r]+", value):
+        query = " ".join(part.split())
+        if query and query.casefold() not in seen:
+            result.append(query)
+            seen.add(query.casefold())
+    return result or [""]

@@ -8,6 +8,7 @@ __pycache__/
 
 # Local runtime and portable builds
 runtime/
+runtime-packages/
 dist/
 
 # Exported procurement data and local history
@@ -15,6 +16,8 @@ exports/
 state/
 analysis_results/
 results/
+tools/prepare_analysis.py
+tools/neurosim_stage2/
 
 # Download/temp artifacts
 *.download-*.part

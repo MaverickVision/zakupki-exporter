@@ -15,7 +15,7 @@ class PortableStartupTests(unittest.TestCase):
     def test_resolve_output_base_defaults_to_project_dir(self) -> None:
         project_dir = Path(r"C:\Portable Zakupki")
 
-        self.assertEqual(resolve_output_base(project_dir, ""), project_dir)
+        self.assertEqual(resolve_output_base(project_dir, ""), project_dir / "exports")
 
     def test_resolve_output_base_keeps_absolute_path(self) -> None:
         project_dir = Path(r"C:\Portable Zakupki")

@@ -9,6 +9,10 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import patch
 
 from app.zakupki.history import SearchHistory, search_history_key
+
+class QueryBoundaryTests(unittest.TestCase):
+    def test_query_boundaries_are_preserved(self):
+        self.assertNotEqual(search_history_key(SearchFilters(keywords="первая фраза\nвторая фраза")), search_history_key(SearchFilters(keywords="первая фраза вторая фраза")))
 from app.zakupki.models import PurchaseEntry, SearchFilters
 from app.zakupki.scraper import ZakupkiScraper
 
