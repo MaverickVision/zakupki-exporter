@@ -8,7 +8,7 @@ from app import folders
 class FolderPickerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
-        self.root = Path(self.temp.name)
+        self.root = Path(self.temp.name).resolve()
         self.addCleanup(self.temp.cleanup)
 
     def test_lists_only_subfolders_with_unicode_and_spaces(self):
