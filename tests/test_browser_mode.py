@@ -87,3 +87,45 @@ class BrowserModeTests(unittest.TestCase):
                 browser._fetch('https://zakupki.gov.ru/file', client, html=False)
             self.assertIsNone(browser._context)
             engine.stop.assert_called_once()
+
+    def test_extract_command_executable_handles_quoted_and_unquoted_paths(self):
+        from app.zakupki import browser
+        self.assertEqual(
+            browser._extract_command_executable(r'"C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1'),
+            r'C:\Program Files\Google\Chrome\Application\chrome.exe',
+        )
+        self.assertEqual(
+            browser._extract_command_executable(r'C:\Yandex\browser.exe "%1"'),
+            r'C:\Yandex\browser.exe',
+        )
+
+    def test_launch_prefers_default_chromium_browser_and_falls_back(self):
+        from app.zakupki import browser
+        engine = Mock()
+        fake_ctx = Mock()
+        engine.chromium.launch_persistent_context.side_effect = [
+            RuntimeError('chrome missing'),
+            fake_ctx,
+        ]
+        with patch.object(browser, '_browser_launch_candidates', return_value=[
+            ('chrome', {'channel': 'chrome'}),
+            ('msedge', {'channel': 'msedge'}),
+        ]):
+            ctx = browser._launch_browser_context(engine)
+        self.assertIs(ctx, fake_ctx)
+        self.assertEqual(engine.chromium.launch_persistent_context.call_count, 2)
+        first_call = engine.chromium.launch_persistent_context.call_args_list[0]
+        second_call = engine.chromium.launch_persistent_context.call_args_list[1]
+        self.assertEqual(first_call.kwargs, {'headless': False, 'channel': 'chrome'})
+        self.assertTrue(first_call.args[0].endswith('browser-profile-chrome'))
+        self.assertEqual(second_call.kwargs, {'headless': False, 'channel': 'msedge'})
+        self.assertTrue(second_call.args[0].endswith('browser-profile'))
+
+    def test_non_chromium_default_browser_is_skipped(self):
+        from app.zakupki import browser
+        with patch('pathlib.Path.is_file', return_value=True):
+            self.assertIsNone(browser._candidate_from_executable(r'C:\Program Files\Mozilla Firefox\firefox.exe'))
+            self.assertEqual(
+                browser._candidate_from_executable(r'C:\Users\User\AppData\Local\Yandex\YandexBrowser\Application\browser.exe'),
+                ('yandex', {'executable_path': r'C:\Users\User\AppData\Local\Yandex\YandexBrowser\Application\browser.exe'}),
+            )

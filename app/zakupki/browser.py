@@ -1,7 +1,8 @@
-"""One persistent, visible Edge session, owned by a single worker thread."""
+"""One persistent, visible Chromium browser session, owned by a single worker thread."""
 from concurrent.futures import ThreadPoolExecutor
 from email.message import Message
 from pathlib import Path
+import re
 import time
 import os
 
@@ -9,6 +10,143 @@ _worker = ThreadPoolExecutor(max_workers=1)
 _context = None
 _engine = None
 active = False
+
+_CHROMIUM_EXE_CHANNELS = {
+    'msedge.exe': ('msedge', 'msedge'),
+    'chrome.exe': ('chrome', 'chrome'),
+}
+
+_CHROMIUM_EXE_SLUGS = {
+    'browser.exe': 'yandex',
+    'brave.exe': 'brave',
+    'vivaldi.exe': 'vivaldi',
+    'opera.exe': 'opera',
+    'chromium.exe': 'chromium',
+}
+
+
+def _extract_command_executable(command: str) -> str | None:
+    text = (command or '').strip()
+    if not text:
+        return None
+    if text.startswith('"'):
+        end = text.find('"', 1)
+        if end > 1:
+            return text[1:end]
+    match = re.match(r'^([^\s]+\.exe)\b', text, flags=re.IGNORECASE)
+    if match:
+        return match.group(1)
+    return text.split()[0]
+
+
+def _detect_windows_default_browser_exe() -> str | None:
+    if os.name != 'nt':
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r'Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice',
+        ) as key:
+            prog_id, _ = winreg.QueryValueEx(key, 'ProgId')
+        if not prog_id:
+            return None
+        with winreg.OpenKey(
+            winreg.HKEY_CLASSES_ROOT,
+            rf'{prog_id}\shell\open\command',
+        ) as key:
+            command, _ = winreg.QueryValueEx(key, '')
+        return _extract_command_executable(command)
+    except Exception:
+        return None
+
+
+def _candidate_from_executable(exe_path: str | None) -> tuple[str, dict] | None:
+    if not exe_path:
+        return None
+    path = Path(exe_path)
+    if not path.is_file():
+        return None
+    name = path.name.casefold()
+    if name in _CHROMIUM_EXE_CHANNELS:
+        slug, channel = _CHROMIUM_EXE_CHANNELS[name]
+        return (slug, {'channel': channel})
+    if name in _CHROMIUM_EXE_SLUGS:
+        return (_CHROMIUM_EXE_SLUGS[name], {'executable_path': str(path)})
+    return None
+
+
+def _common_windows_chromium_paths() -> list[str]:
+    if os.name != 'nt':
+        return []
+    local = os.environ.get('LOCALAPPDATA', '')
+    prog = os.environ.get('PROGRAMFILES', r'C:\Program Files')
+    prog86 = os.environ.get('PROGRAMFILES(X86)', r'C:\Program Files (x86)')
+    paths = []
+    if local:
+        paths.extend([
+            os.path.join(local, 'Yandex', 'YandexBrowser', 'Application', 'browser.exe'),
+            os.path.join(local, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+            os.path.join(local, 'Vivaldi', 'Application', 'vivaldi.exe'),
+            os.path.join(local, 'Programs', 'Opera', 'opera.exe'),
+        ])
+    paths.extend([
+        os.path.join(prog, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+        os.path.join(prog86, 'BraveSoftware', 'Brave-Browser', 'Application', 'brave.exe'),
+        os.path.join(prog, 'Vivaldi', 'Application', 'vivaldi.exe'),
+    ])
+    return paths
+
+
+def _browser_launch_candidates() -> list[tuple[str, dict]]:
+    candidates: list[tuple[str, dict]] = []
+    seen: set[tuple[str, str]] = set()
+
+    def add(item: tuple[str, dict] | None) -> None:
+        if not item:
+            return
+        slug, kwargs = item
+        key = (slug, kwargs.get('channel') or kwargs.get('executable_path') or 'bundled')
+        if key not in seen:
+            seen.add(key)
+            candidates.append((slug, kwargs))
+
+    override = os.environ.get('ZAKUPKI_BROWSER_PATH', '').strip()
+    if override and Path(override).is_file():
+        add(('custom', {'executable_path': override}))
+
+    add(_candidate_from_executable(_detect_windows_default_browser_exe()))
+    add(('msedge', {'channel': 'msedge'}))
+    add(('chrome', {'channel': 'chrome'}))
+
+    for path in _common_windows_chromium_paths():
+        add(_candidate_from_executable(path))
+
+    add(('chromium', {}))
+    return candidates
+
+
+def _profile_dir_for(slug: str) -> str:
+    state_dir = Path(__file__).resolve().parents[2] / 'state'
+    folder = 'browser-profile' if slug == 'msedge' else f'browser-profile-{slug}'
+    return str(state_dir / folder)
+
+
+def _launch_browser_context(engine):
+    last_exc = None
+    for slug, kwargs in _browser_launch_candidates():
+        try:
+            return engine.chromium.launch_persistent_context(
+                _profile_dir_for(slug),
+                headless=False,
+                **kwargs,
+            )
+        except Exception as exc:
+            last_exc = exc
+            continue
+    if last_exc is not None:
+        raise last_exc
+    raise RuntimeError('Не найден совместимый Chromium-браузер (Edge, Chrome, Яндекс.Браузер и др.).')
 
 _CLOSED_ERROR_MARKERS = (
     'target page, context or browser has been closed',
@@ -81,9 +219,7 @@ def _fetch(url, client, html=False):
                 # TLS verification remains enabled.
                 os.environ.setdefault('NODE_USE_SYSTEM_CA', '1')
                 _engine = sync_playwright().start()
-                _context = _engine.chromium.launch_persistent_context(
-                    str(Path(__file__).resolve().parents[2] / 'state' / 'browser-profile'),
-                    channel='msedge', headless=False)
+                _context = _launch_browser_context(_engine)
             active = True
             if html:
                 page = _context.pages[0] if _context.pages else _context.new_page()
@@ -117,7 +253,7 @@ def _fetch(url, client, html=False):
                             return markup.encode('utf-8'), headers
                         client.on_wait(time.time() + max(0, deadline - time.monotonic()))
                         if time.monotonic() >= deadline:
-                            raise PausedError('Пройдите проверку в Edge и нажмите «Продолжить». Позиция сохранена.')
+                            raise PausedError('Пройдите проверку в открывшемся окне браузера и нажмите «Продолжить». Позиция сохранена.')
                         page.wait_for_timeout(1000)
                 finally:
                     client.on_wait(0)
